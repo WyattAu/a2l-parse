@@ -1,0 +1,14 @@
+# a2l-parse
+
+> ASAP2/A2L ECU description parser: PROJECT/MODULE/CHARACTERISTIC/MEASUREMENT/RECORD_LAYOUT/COMPU_METHOD, calibration data model. Part of the WyattAu estate: https://wyattsnotes.wyattau.com
+
+## Crates
+
+- [a2l-parse](https://docs.rs/a2l-parse): v0.1.2, ASAP2/A2L ECU description parser: PROJECT/MODULE/CHARACTERISTIC/MEASUREMENT/RECORD_LAYOUT/COMPU_METHOD, calibration data model
+
+## Docs
+
+- [a2l-parse site](https://a2l-parse.wyattau.com/)
+- [Source](https://github.com/WyattAu/a2l-parse)
+- [Wyatt's Notes hub](https://wyattsnotes.wyattau.com/)
+- [Estate tools](https://tools.wyattau.com/)
