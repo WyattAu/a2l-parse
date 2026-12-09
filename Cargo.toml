@@ -29,6 +29,12 @@ tier = "L1"
 
 [dev-dependencies]
 proptest = "1"
+criterion = "0.8"
+
+[[bench]]
+name = "parse"
+harness = false
+
 
 [lints.rust]
 missing_docs = "deny"
