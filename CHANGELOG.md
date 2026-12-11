@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning:
 Breaking release: borrowed-lexer tokens + interned identifiers (audit
 2026-12-09 wave 2). The lexer's identifier tokens now borrow their text
 from the source (`&str`), and the AST's identifier fields hold `Sym`
-handles into one arena per database — no per-token `String` allocation
+handles into one arena per database: no per-token `String` allocation
 anywhere in the parse path.
 
 ### Changed
@@ -29,7 +29,7 @@ anywhere in the parse path.
   owned `String`); `TokenKind::Str` keeps its owned `String` (escapes
   decode to a non-contiguous form).
 - **Breaking error**: `A2lError::InputTooLarge { len }` rejects sources
-  over `u32::MAX` bytes — arena spans are `u32`-addressed; no realistic
+  over `u32::MAX` bytes: arena spans are `u32`-addressed; no realistic
   A2L approaches the bound.
 - Databases stay constructible by hand: `Interner` (with
   `intern`/`resolve`) and `Sym` are public, and `A2lProject` carries a

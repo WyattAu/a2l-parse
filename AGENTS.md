@@ -1,4 +1,4 @@
-# AGENTS.md — a2l-parse
+# AGENTS.md: a2l-parse
 
 <!-- gen-agents-md v1 managed: begin (regenerate with scripts/gen-agents-md.py) -->
 Generated 2026-12-09 from engineering-standards/estate.yml.
