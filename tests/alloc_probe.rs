@@ -1,6 +1,7 @@
 //! Allocation probe for the parser: counts heap allocations for parsing a
 //! generated A2L corpus (audit 2026-12-09 wave 2 evidence).
 #![allow(unsafe_code)] // probe-only counting allocator; the library stays unsafe-free
+#![allow(clippy::expect_used)] // test assertions (house convention: tests/parse.rs)
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -50,7 +51,10 @@ fn parse_allocations() {
     println!(
         "ALLOCS={allocs} modules={} measurements={} input_bytes={}",
         a2l.modules.len(),
-        a2l.modules.iter().map(|m| m.measurements.len()).sum::<usize>(),
+        a2l.modules
+            .iter()
+            .map(|m| m.measurements.len())
+            .sum::<usize>(),
         input.len()
     );
 }
