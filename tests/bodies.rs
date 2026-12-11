@@ -77,7 +77,7 @@ fn nested_unknown_blocks_inside_typed_bodies() {
 fn stray_slash_keywords_at_module_level_are_skipped() {
     let src = wrap("/keyword /another 42\n/begin MODULE inner \"d\" /end MODULE\n");
     let project = parse(&src).unwrap();
-    assert_eq!(project.modules[0].name, "m");
+    assert_eq!(project.modules[0].name(&project), "m");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn record_layout_takes_quoted_description() {
     let src = wrap("/begin RECORD_LAYOUT rl \"deposit description\"\nFNC_VALUES 1 UBYTE DIRECT\n/end RECORD_LAYOUT\n");
     let project = parse(&src).unwrap();
     let rl = &project.modules[0].record_layouts[0];
-    assert_eq!(rl.name, "rl");
+    assert_eq!(rl.name(&project), "rl");
     assert_eq!(rl.fnc_values.unwrap().datatype, a2l_parse::DataType::Ubyte);
 }
 
@@ -154,5 +154,5 @@ fn line_comments_and_blank_lines_anywhere() {
 fn description_strings_may_span_lines() {
     let src = "/begin PROJECT p \"multi\nline\nidentifier\"\n/end PROJECT\n";
     let project = parse(src).unwrap();
-    assert_eq!(project.project, "p");
+    assert_eq!(project.string(project.project), "p");
 }

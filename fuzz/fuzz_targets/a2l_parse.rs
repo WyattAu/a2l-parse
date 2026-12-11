@@ -14,14 +14,14 @@ fuzz_target!(|data: &str| {
         for module in &project.modules {
             for c in &module.characteristics {
                 assert_eq!(
-                    module.characteristic_by_name(&c.name).map(|found| found.address),
+                    module.characteristic_by_name(&project, project.string(c.name)).map(|found| found.address),
                     Some(c.address)
                 );
                 let _ = c.r#type.keyword();
             }
             for m in &module.measurements {
                 assert_eq!(
-                    module.measurement_by_name(&m.name).map(|found| found.address),
+                    module.measurement_by_name(&project, project.string(m.name)).map(|found| found.address),
                     Some(m.address)
                 );
                 let _ = m.datatype.keyword();
@@ -29,7 +29,7 @@ fuzz_target!(|data: &str| {
             }
             for cm in &module.compu_methods {
                 assert_eq!(
-                    module.compu_method_by_name(&cm.name).map(|found| found.conversion_type),
+                    module.compu_method_by_name(&project, project.string(cm.name)).map(|found| found.conversion_type),
                     Some(cm.conversion_type)
                 );
                 // to_linear must exist for identity and never be Some for

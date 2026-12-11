@@ -43,23 +43,23 @@
 //! "#;
 //! let project = A2lProject::parse(a2l)?;
 //!
-//! assert_eq!(project.project, "demo");
+//! assert_eq!(project.string(project.project), "demo");
 //! assert_eq!(project.modules.len(), 1);
 //!
 //! let module = project.module_by_name("engine").unwrap();
-//! let kfile = module.characteristic_by_name("eng_load").unwrap();
+//! let kfile = module.characteristic_by_name(&project, "eng_load").unwrap();
 //! assert_eq!(kfile.r#type, CharType::Value);
 //! assert_eq!(kfile.address, 0x720000);
-//! assert_eq!(kfile.deposit, "RL_VALUE");
+//! assert_eq!(kfile.deposit(&project), "RL_VALUE");
 //! assert_eq!(kfile.lower_limit, 0.0);
 //! assert_eq!(kfile.upper_limit, 100.0);
 //!
-//! let meas = module.measurement_by_name("engine_speed").unwrap();
+//! let meas = module.measurement_by_name(&project, "engine_speed").unwrap();
 //! assert_eq!(meas.datatype, DataType::Uword);
 //! assert_eq!(meas.address, 0x320001);
 //!
 //! // Raw → physical conversion of the RAT_FUNC method:
-//! let cm = module.compu_method_by_name("rack_lin").unwrap();
+//! let cm = module.compu_method_by_name(&project, "rack_lin").unwrap();
 //! assert_eq!(cm.conversion_type, ConversionType::RatFunc);
 //! let lin = cm.to_linear().unwrap();
 //! assert_eq!(lin.apply(256.0), 1.0);
@@ -84,9 +84,11 @@ mod error;
 mod lexer;
 mod model;
 mod parser;
+mod string;
 
 pub use error::A2lError;
 pub use model::{
     A2lModule, A2lProject, CharType, Characteristic, Coeffs, CompuMethod, ConversionType, DataType,
     FncValues, LinearFn, Measurement, RecordLayout,
 };
+pub use string::{Interner, Sym};

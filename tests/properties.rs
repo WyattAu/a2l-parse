@@ -65,13 +65,13 @@ proptest! {
     ) {
         let doc = characteristic_doc("kfile", char_type, &render_address(addr, hex), lower, lower + span);
         let project = A2lProject::parse(&doc).unwrap();
-        prop_assert_eq!(project.project, "p");
+        prop_assert_eq!(project.string(project.project), "p");
         let module = &project.modules[0];
-        let c = module.characteristic_by_name("kfile").unwrap();
+        let c = module.characteristic_by_name(&project, "kfile").unwrap();
         prop_assert_eq!(c.address, addr);
         prop_assert_eq!(c.r#type, CharType::from_keyword(char_type).unwrap());
-        prop_assert_eq!(c.deposit.as_str(), "RL");
-        prop_assert_eq!(c.conversion.as_str(), "cm");
+        prop_assert_eq!(c.deposit(&project), "RL");
+        prop_assert_eq!(c.conversion(&project), "cm");
         prop_assert_eq!(c.lower_limit, lower);
         prop_assert_eq!(c.upper_limit, lower + span);
     }
@@ -90,7 +90,7 @@ proptest! {
         let expected = with_address.then_some(addr);
         let doc = measurement_doc("msig", datatype, expected);
         let project = A2lProject::parse(&doc).unwrap();
-        let m = project.modules[0].measurement_by_name("msig").unwrap();
+        let m = project.modules[0].measurement_by_name(&project, "msig").unwrap();
         prop_assert_eq!(m.address, expected.unwrap_or(0));
         prop_assert_eq!(m.datatype, DataType::from_keyword(datatype).unwrap());
     }
@@ -107,7 +107,7 @@ proptest! {
     ) {
         let doc = measurement_doc("sig", datatype, Some(addr));
         let project = A2lProject::parse(&doc).unwrap();
-        let m = project.modules[0].measurement_by_name("sig").unwrap();
+        let m = project.modules[0].measurement_by_name(&project, "sig").unwrap();
         let dt = DataType::from_keyword(datatype).unwrap();
         prop_assert_eq!(m.datatype, dt);
         prop_assert_eq!(m.datatype.keyword(), dt.keyword());
@@ -138,7 +138,7 @@ proptest! {
         prop_assert_eq!(module.characteristics.len(), addrs.len());
         for (i, addr) in addrs.iter().enumerate() {
             let name = format!("K{seed:04X}_{i:03}");
-            let c = module.characteristic_by_name(&name).unwrap();
+            let c = module.characteristic_by_name(&project, &name).unwrap();
             prop_assert_eq!(c.address, *addr);
         }
     }
@@ -158,7 +158,7 @@ proptest! {
              /end COMPU_METHOD\n/end MODULE\n/end PROJECT\n"
         );
         let project = A2lProject::parse(&doc).unwrap();
-        let cm = project.modules[0].compu_method_by_name("cm").unwrap();
+        let cm = project.modules[0].compu_method_by_name(&project, "cm").unwrap();
         prop_assert_eq!(
             cm.coeffs,
             a2l_parse::Coeffs::RatFunc([a, b, intercept, 0.0, 0.0, 1.0])

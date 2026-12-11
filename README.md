@@ -57,16 +57,16 @@ let project = A2lProject::parse(r#"
 "#).unwrap();
 
 let module = project.module_by_name("engine").unwrap();
-let kfile = module.characteristic_by_name("eng_load").unwrap();
+let kfile = module.characteristic_by_name(&project, "eng_load").unwrap();
 assert_eq!(kfile.r#type, CharType::Value);
 assert_eq!(kfile.address, 0x720000);
 
-let meas = module.measurement_by_name("engine_speed").unwrap();
+let meas = module.measurement_by_name(&project, "engine_speed").unwrap();
 assert_eq!(meas.datatype, DataType::Uword);
 assert_eq!(meas.address, 0x320001);
 
 // Raw → physical: (0·x² + 0.00390625·x + 0) / 1.
-let lin = module.compu_method_by_name("rack_lin").unwrap().to_linear().unwrap();
+let lin = module.compu_method_by_name(&project, "rack_lin").unwrap().to_linear().unwrap();
 assert_eq!(lin.apply(256.0), 1.0);
 ```
 

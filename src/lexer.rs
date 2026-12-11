@@ -13,25 +13,31 @@ use alloc::vec::Vec;
 use crate::error::A2lError;
 
 /// One scanned token with its 1-based source line.
+///
+/// Identifier tokens borrow their text from the source (`&'a str`) — the
+/// scanner itself performs no per-token allocation; the parser interns
+/// the borrowed text once into the database's arena.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Token {
+pub(crate) struct Token<'a> {
     /// Token kind and payload.
-    pub kind: TokenKind,
+    pub kind: TokenKind<'a>,
     /// 1-based line the token starts on.
     pub line: usize,
 }
 
 /// Token kinds.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum TokenKind {
-    /// Bare identifier or keyword (`CHARACTERISTIC`, `UBYTE`, …).
-    Ident(String),
+pub(crate) enum TokenKind<'a> {
+    /// Bare identifier or keyword (`CHARACTERISTIC`, `UBYTE`, …),
+    /// borrowed from the source text.
+    Ident(&'a str),
     /// Slash-prefixed keyword (`/begin`, `/end`); payload excludes the
-    /// slash.
-    Slash(String),
+    /// slash, borrowed from the source text.
+    Slash(&'a str),
     /// Numeric literal, already parsed.
     Number(f64),
-    /// Quoted string, escapes decoded.
+    /// Quoted string, escapes decoded (an owned copy — escapes make the
+    /// decoded form non-contiguous in the source).
     Str(String),
     /// Any other single character (`{`, `}`, `=`, `,`, …). Skipped by the
     /// parser; kept so hostile bytes cannot desynchronize block counting.
@@ -44,7 +50,7 @@ pub(crate) enum TokenKind {
 /// number/string/keyword arms into helpers would scatter the shared
 /// cursor and line-counter invariants.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn lex(input: &str) -> Result<Vec<Token>, A2lError> {
+pub(crate) fn lex(input: &str) -> Result<Vec<Token<'_>>, A2lError> {
     let bytes = input.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0usize;
@@ -99,7 +105,7 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, A2lError> {
                         }
                         if j > start {
                             tokens.push(Token {
-                                kind: TokenKind::Slash(input[start..j].to_owned()),
+                                kind: TokenKind::Slash(&input[start..j]),
                                 line,
                             });
                         } else {
@@ -289,7 +295,7 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, A2lError> {
                     j += 1;
                 }
                 tokens.push(Token {
-                    kind: TokenKind::Ident(input[start..j].to_owned()),
+                    kind: TokenKind::Ident(&input[start..j]),
                     line,
                 });
                 i = j;

@@ -84,7 +84,7 @@ fn bench_parse(c: &mut Criterion) {
         b.iter(|| {
             black_box(project.module_by_name("mod_1"))
                 .unwrap()
-                .characteristic_by_name(black_box(&std::format!("calib_m1_c{last:05}")))
+                .characteristic_by_name(&project, black_box(&std::format!("calib_m1_c{last:05}")))
         });
     });
 }

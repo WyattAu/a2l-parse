@@ -5,14 +5,19 @@
 //! the *required* positional grammar elements, with optional ASAP2
 //! keywords (e.g. `ECU_ADDRESS` on MEASUREMENT) captured where the model
 //! needs them and everything else skipped by the parser.
+use crate::string::{Interner, Sym};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A parsed A2L database: the PROJECT name and its MODULEs.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct A2lProject {
-    /// PROJECT name.
-    pub project: String,
+    /// PROJECT name — a [`Sym`] resolved through the owning database's
+    /// arena ([`A2lProject::string`]).
+    pub project: Sym,
+    /// The identifier arena every [`Sym`] in the model resolves against
+    /// ([`A2lProject::string`], [`Interner::resolve`]).
+    pub interner: Interner,
     /// All `/begin MODULE` blocks, in file order.
     pub modules: Vec<A2lModule>,
 }
@@ -25,23 +30,33 @@ impl A2lProject {
     ///
     /// # Errors
     ///
-    /// [`A2lError`] — typed, with 1-based line numbers where applicable.
+    /// [`A2lError`] — typed, with 1-based line numbers where applicable
+    /// ([`A2lError::InputTooLarge`] for sources beyond the arena's `u32`
+    /// span addressing).
     pub fn parse(input: &str) -> Result<Self, crate::A2lError> {
         crate::parser::parse(input)
+    }
+
+    /// The identifier string for `sym`, from this database's arena.
+    /// Resolution is total: foreign or sentinel handles read as `""`.
+    #[must_use]
+    pub fn string(&self, sym: Sym) -> &str {
+        self.interner.resolve(sym)
     }
 
     /// First module named `name`, in file order.
     #[must_use]
     pub fn module_by_name(&self, name: &str) -> Option<&A2lModule> {
-        self.modules.iter().find(|m| m.name == name)
+        self.modules.iter().find(|m| self.string(m.name) == name)
     }
 }
 
 /// A `/begin MODULE` block: one ECU's calibration description.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct A2lModule {
-    /// MODULE name.
-    pub name: String,
+    /// MODULE name — a [`Sym`] resolved through the owning database's
+    /// arena ([`A2lModule::name`], [`A2lProject::string`]).
+    pub name: Sym,
     /// CHARACTERISTIC blocks (calibration parameters: values, curves,
     /// maps).
     pub characteristics: Vec<Characteristic>,
@@ -54,50 +69,103 @@ pub struct A2lModule {
 }
 
 impl A2lModule {
+    /// The MODULE name, resolved through `project`'s identifier arena.
+    #[must_use]
+    pub fn name<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.name)
+    }
+
     /// The CHARACTERISTIC named `name`.
     #[must_use]
-    pub fn characteristic_by_name(&self, name: &str) -> Option<&Characteristic> {
-        self.characteristics.iter().find(|c| c.name == name)
+    pub fn characteristic_by_name<'a>(
+        &'a self,
+        project: &'a A2lProject,
+        name: &str,
+    ) -> Option<&'a Characteristic> {
+        self.characteristics
+            .iter()
+            .find(|c| project.string(c.name) == name)
     }
 
     /// The MEASUREMENT named `name`.
     #[must_use]
-    pub fn measurement_by_name(&self, name: &str) -> Option<&Measurement> {
-        self.measurements.iter().find(|m| m.name == name)
+    pub fn measurement_by_name<'a>(
+        &'a self,
+        project: &'a A2lProject,
+        name: &str,
+    ) -> Option<&'a Measurement> {
+        self.measurements
+            .iter()
+            .find(|m| project.string(m.name) == name)
     }
 
     /// The RECORD_LAYOUT named `name`.
     #[must_use]
-    pub fn record_layout_by_name(&self, name: &str) -> Option<&RecordLayout> {
-        self.record_layouts.iter().find(|r| r.name == name)
+    pub fn record_layout_by_name<'a>(
+        &'a self,
+        project: &'a A2lProject,
+        name: &str,
+    ) -> Option<&'a RecordLayout> {
+        self.record_layouts
+            .iter()
+            .find(|r| project.string(r.name) == name)
     }
 
     /// The COMPU_METHOD named `name`.
     #[must_use]
-    pub fn compu_method_by_name(&self, name: &str) -> Option<&CompuMethod> {
-        self.compu_methods.iter().find(|c| c.name == name)
+    pub fn compu_method_by_name<'a>(
+        &'a self,
+        project: &'a A2lProject,
+        name: &str,
+    ) -> Option<&'a CompuMethod> {
+        self.compu_methods
+            .iter()
+            .find(|c| project.string(c.name) == name)
     }
 }
 
 /// A CHARACTERISTIC: one adjustable calibration parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Characteristic {
-    /// CHARACTERISTIC name.
-    pub name: String,
+    /// CHARACTERISTIC name — a [`Sym`] resolved through the owning
+    /// database's arena ([`Characteristic::name`], [`A2lProject::string`]).
+    pub name: Sym,
     /// Calibration value type (VALUE, CURVE, MAP, VAL_BLK, ASCII).
     pub r#type: CharType,
     /// ECU address of the parameter's deposit.
     pub address: u32,
-    /// RECORD_LAYOUT reference (the deposit's memory layout).
-    pub deposit: String,
+    /// RECORD_LAYOUT reference (the deposit's memory layout) — resolved
+    /// via [`Characteristic::deposit`].
+    pub deposit: Sym,
     /// Maximum difference between two adjustment steps.
     pub max_diff: f64,
-    /// COMPU_METHOD reference (raw ↔ physical conversion).
-    pub conversion: String,
+    /// COMPU_METHOD reference (raw ↔ physical conversion) — resolved
+    /// via [`Characteristic::conversion`].
+    pub conversion: Sym,
     /// Lower limit of the (physical) value range.
     pub lower_limit: f64,
     /// Upper limit of the (physical) value range.
     pub upper_limit: f64,
+}
+
+impl Characteristic {
+    /// The CHARACTERISTIC name, resolved through `project`'s arena.
+    #[must_use]
+    pub fn name<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.name)
+    }
+
+    /// The RECORD_LAYOUT reference, resolved through `project`'s arena.
+    #[must_use]
+    pub fn deposit<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.deposit)
+    }
+
+    /// The COMPU_METHOD reference, resolved through `project`'s arena.
+    #[must_use]
+    pub fn conversion<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.conversion)
+    }
 }
 
 /// The CHARACTERISTIC type keywords of the ASAP2 grammar.
@@ -146,15 +214,31 @@ impl CharType {
 /// A MEASUREMENT: one ECU-internal quantity available for measurement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measurement {
-    /// MEASUREMENT name.
-    pub name: String,
+    /// MEASUREMENT name — a [`Sym`] resolved through the owning
+    /// database's arena ([`Measurement::name`], [`A2lProject::string`]).
+    pub name: Sym,
     /// ASAP2 datatype of the raw value in ECU memory.
     pub datatype: DataType,
     /// ECU address (`ECU_ADDRESS` keyword; `0` when absent — the value
     /// then lives only in the debugger/trace mapping).
     pub address: u32,
-    /// COMPU_METHOD reference (raw ↔ physical conversion).
-    pub conversion: String,
+    /// COMPU_METHOD reference (raw ↔ physical conversion) — resolved
+    /// via [`Measurement::conversion`].
+    pub conversion: Sym,
+}
+
+impl Measurement {
+    /// The MEASUREMENT name, resolved through `project`'s arena.
+    #[must_use]
+    pub fn name<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.name)
+    }
+
+    /// The COMPU_METHOD reference, resolved through `project`'s arena.
+    #[must_use]
+    pub fn conversion<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.conversion)
+    }
 }
 
 /// The ASAP2 `DATATYPE` keywords — the raw memory representation.
@@ -234,10 +318,19 @@ impl DataType {
 /// A RECORD_LAYOUT: how a parameter's values deposit into ECU memory.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordLayout {
-    /// RECORD_LAYOUT name.
-    pub name: String,
+    /// RECORD_LAYOUT name — a [`Sym`] resolved through the owning
+    /// database's arena ([`RecordLayout::name`], [`A2lProject::string`]).
+    pub name: Sym,
     /// The `FNC_VALUES` description when present.
     pub fnc_values: Option<FncValues>,
+}
+
+impl RecordLayout {
+    /// The RECORD_LAYOUT name, resolved through `project`'s arena.
+    #[must_use]
+    pub fn name<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.name)
+    }
 }
 
 /// The RECORD_LAYOUT `FNC_VALUES` keyword: where and how the value array
@@ -253,21 +346,36 @@ pub struct FncValues {
 /// A COMPU_METHOD: the raw ↔ physical conversion for one quantity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompuMethod {
-    /// COMPU_METHOD name.
-    pub name: String,
+    /// COMPU_METHOD name — a [`Sym`] resolved through the owning
+    /// database's arena ([`CompuMethod::name`], [`A2lProject::string`]).
+    pub name: Sym,
     /// Conversion type (LINEAR, RAT_FUNC, TABLE, IDENTITY).
     pub conversion_type: ConversionType,
     /// Coefficients carried by the method (`COEFFS`/`COEFFS_LINEAR`);
     /// [`Coeffs::None`] for TABLE/IDENTITY and for methods that reference
     /// a table via `COMPU_TAB_REF` instead.
     pub coeffs: Coeffs,
-    /// The `COMPU_TAB_REF` table name when the conversion is tabular.
-    pub tab_ref: Option<String>,
+    /// The `COMPU_TAB_REF` table name when the conversion is tabular —
+    /// resolved via [`CompuMethod::tab_ref`].
+    pub tab_ref: Option<Sym>,
     /// Physical unit string (may be empty).
     pub unit: String,
 }
 
 impl CompuMethod {
+    /// The COMPU_METHOD name, resolved through `project`'s arena.
+    #[must_use]
+    pub fn name<'a>(&self, project: &'a A2lProject) -> &'a str {
+        project.string(self.name)
+    }
+
+    /// The `COMPU_TAB_REF` table name, resolved through `project`'s
+    /// arena.
+    #[must_use]
+    pub fn tab_ref<'a>(&self, project: &'a A2lProject) -> Option<&'a str> {
+        self.tab_ref.map(|sym| project.string(sym))
+    }
+
     /// Reduce the method to a linear raw → physical function when the
     /// conversion is linear-or-reducibly-rational:
     ///

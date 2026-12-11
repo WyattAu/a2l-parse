@@ -287,6 +287,13 @@ fn depth_limit_error_display() {
     assert_eq!(err.line(), None);
     assert_eq!(err.to_string(), "no `/begin PROJECT` block found");
 
+    let err = A2lError::InputTooLarge { len: 5_000_000_000 };
+    assert_eq!(err.line(), None);
+    assert_eq!(
+        err.to_string(),
+        "input of 5000000000 bytes exceeds the identifier arena limit (4294967295)"
+    );
+
     let err = A2lError::InvalidAddress {
         value: 5.5e10,
         line: 2,
@@ -353,7 +360,7 @@ fn lexer_string_escapes() {
                /begin MODULE m \"d\" /end MODULE\n\
                /end PROJECT\n";
     let project = parse(src).unwrap();
-    assert_eq!(project.project, "p");
+    assert_eq!(project.string(project.project), "p");
 }
 
 #[test]
@@ -394,7 +401,7 @@ fn compu_method_optional_unit_and_tab_ref_only() {
     let src = wrap("/begin COMPU_METHOD cm \"d\" TABLE \"%.0f\" \"-\" COMPU_TAB_REF tabby\n/end COMPU_METHOD\n");
     let project = parse(&src).unwrap();
     let cm = &project.modules[0].compu_methods[0];
-    assert_eq!(cm.tab_ref.as_deref(), Some("tabby"));
+    assert_eq!(cm.tab_ref(&project), Some("tabby"));
 
     // Unknown keywords in the body are skipped without harm.
     let src = wrap(
@@ -457,7 +464,7 @@ fn fnc_values_variants() {
 fn trailing_content_after_project_is_tolerated() {
     let src = "/begin PROJECT p \"d\"\n/end PROJECT\ntrailing junk 0x1 \"str\"\n";
     let project = parse(src).unwrap();
-    assert_eq!(project.project, "p");
+    assert_eq!(project.string(project.project), "p");
 }
 #[test]
 fn multibyte_strings_and_escapes_never_panic() {
@@ -465,7 +472,7 @@ fn multibyte_strings_and_escapes_never_panic() {
     // advance into a char boundary (found by cargo-fuzz).
     let src = "/begin PROJECT p \"backslash\\—dash\" \n/end PROJECT\n";
     let project = parse(src).unwrap();
-    assert_eq!(project.project, "p");
+    assert_eq!(project.string(project.project), "p");
 
     // Raw multi-byte content inside strings, descriptions, and units.
     let src = "/begin PROJECT prömje \"Berechnung—Temperatur °C\"\n\
@@ -478,7 +485,7 @@ fn multibyte_strings_and_escapes_never_panic() {
     let cm = project
         .module_by_name("m")
         .unwrap()
-        .compu_method_by_name("cm")
+        .compu_method_by_name(&project, "cm")
         .unwrap();
     assert_eq!(cm.unit, "Nm²");
 

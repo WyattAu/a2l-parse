@@ -100,6 +100,13 @@ pub enum A2lError {
         /// Line of the offending `/begin` (1-based).
         line: usize,
     },
+    /// The source exceeds the identifier arena's `u32` span addressing
+    /// (over `u32::MAX` bytes of text — no realistic A2L file; 32-bit
+    /// embedded targets cannot address such an input at all).
+    InputTooLarge {
+        /// Input length in bytes.
+        len: usize,
+    },
 }
 
 impl A2lError {
@@ -118,7 +125,9 @@ impl A2lError {
             | Self::UnterminatedBlock { line, .. }
             | Self::BlockMismatch { line, .. }
             | Self::DepthLimitExceeded { line } => *line,
-            Self::UnexpectedEof { .. } | Self::MissingProject => return None,
+            Self::UnexpectedEof { .. } | Self::MissingProject | Self::InputTooLarge { .. } => {
+                return None
+            }
         })
     }
 }
@@ -172,6 +181,13 @@ impl fmt::Display for A2lError {
             Self::MissingProject => f.write_str("no `/begin PROJECT` block found"),
             Self::DepthLimitExceeded { line } => {
                 write!(f, "line {line}: block nesting exceeds the parser limit")
+            }
+            Self::InputTooLarge { len } => {
+                write!(
+                    f,
+                    "input of {len} bytes exceeds the identifier arena limit ({})",
+                    u32::MAX
+                )
             }
         }
     }

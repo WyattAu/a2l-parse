@@ -19,6 +19,7 @@ use crate::model::{
     A2lModule, A2lProject, CharType, Characteristic, Coeffs, CompuMethod, ConversionType, DataType,
     FncValues, Measurement, RecordLayout,
 };
+use crate::string::Interner;
 
 /// Maximum `/begin` nesting depth — a pathological-input guard, far above
 /// anything a conforming file nests.
@@ -26,26 +27,46 @@ pub(crate) const MAX_DEPTH: usize = 32;
 
 /// Parse a whole A2L document into the data model.
 pub(crate) fn parse(input: &str) -> Result<A2lProject, A2lError> {
+    // Identifier spans are `u32`-addressed into the arena; a source this
+    // large cannot be spanned (no realistic A2L approaches it, and 32-bit
+    // embedded targets cannot address it at all). `u32::MAX` widens
+    // losslessly to `usize` on every supported target.
+    if input.len() > u32::MAX as usize {
+        return Err(A2lError::InputTooLarge { len: input.len() });
+    }
     let tokens = lex(input)?;
     Parser::new(&tokens).parse_project()
 }
 
 struct Parser<'t> {
-    tokens: &'t [Token],
+    /// The scanned token stream; token text borrows `'a` (the source).
+    tokens: &'t [Token<'t>],
     pos: usize,
+    /// Identifier arena: interned once, addressed by [`Sym`](crate::string::Sym).
+    interner: Interner,
 }
 
 impl<'t> Parser<'t> {
-    fn new(tokens: &'t [Token]) -> Self {
-        Self { tokens, pos: 0 }
+    fn new(tokens: &'t [Token<'t>]) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            interner: Interner::default(),
+        }
     }
 
-    fn peek(&self) -> Option<&'t Token> {
-        self.tokens.get(self.pos)
+    fn peek(&self) -> Option<&'t Token<'t>> {
+        // Copy the shared slice reference out; the returned token then
+        // lives for `'t`, not for the borrow of `self`.
+        let tokens = self.tokens;
+        tokens.get(self.pos)
     }
 
-    fn bump(&mut self) -> Option<&'t Token> {
-        let tok = self.tokens.get(self.pos)?;
+    fn bump(&mut self) -> Option<&'t Token<'t>> {
+        // Copy the shared slice reference out (see `peek`); `self.pos`
+        // stays independent of the returned borrow.
+        let tokens = self.tokens;
+        let tok = tokens.get(self.pos)?;
         self.pos += 1;
         Some(tok)
     }
@@ -66,7 +87,7 @@ impl<'t> Parser<'t> {
                 line: tok.line,
             });
         };
-        if word != "begin" {
+        if *word != "begin" {
             return Err(A2lError::UnexpectedToken {
                 expected: "/begin",
                 got: render(tok),
@@ -83,7 +104,7 @@ impl<'t> Parser<'t> {
                 line: name_tok.line,
             });
         };
-        Ok((name.as_str(), tok.line))
+        Ok((*name, tok.line))
     }
 
     /// Consume the block-name identifier after a `/end` whose slash token
@@ -91,7 +112,7 @@ impl<'t> Parser<'t> {
     fn end_name(&mut self) -> Result<(&'t str, usize), A2lError> {
         let tok = self.bump_or("block keyword after /end")?;
         match &tok.kind {
-            TokenKind::Ident(name) => Ok((name.as_str(), tok.line)),
+            TokenKind::Ident(name) => Ok((*name, tok.line)),
             _ => Err(A2lError::UnexpectedToken {
                 expected: "block keyword after /end",
                 got: render(tok),
@@ -100,7 +121,7 @@ impl<'t> Parser<'t> {
         }
     }
 
-    fn bump_or(&mut self, context: &'static str) -> Result<&'t Token, A2lError> {
+    fn bump_or(&mut self, context: &'static str) -> Result<&'t Token<'t>, A2lError> {
         self.bump().ok_or(A2lError::UnexpectedEof { context })
     }
 
@@ -108,7 +129,7 @@ impl<'t> Parser<'t> {
     fn expect_ident(&mut self, context: &'static str) -> Result<&'t str, A2lError> {
         let tok = self.bump_or(context)?;
         match &tok.kind {
-            TokenKind::Ident(name) => Ok(name.as_str()),
+            TokenKind::Ident(name) => Ok(*name),
             _ => Err(A2lError::UnexpectedToken {
                 expected: context,
                 got: render(tok),
@@ -163,12 +184,12 @@ impl<'t> Parser<'t> {
                 });
             };
             match &tok.kind {
-                TokenKind::Slash(word) if word == "begin" => {
+                TokenKind::Slash(word) if *word == "begin" => {
                     // Consume the block keyword too.
                     self.bump_or("block keyword after /begin")?;
                     self.skip_balanced(block, begin_line, depth + 1)?;
                 }
-                TokenKind::Slash(word) if word == "end" => {
+                TokenKind::Slash(word) if *word == "end" => {
                     self.bump_or("block keyword after /end")?;
                     return Ok(());
                 }
@@ -178,11 +199,11 @@ impl<'t> Parser<'t> {
     }
 
     /// Top level: `/begin PROJECT name "desc" … /end PROJECT`.
-    fn parse_project(&mut self) -> Result<A2lProject, A2lError> {
+    fn parse_project(mut self) -> Result<A2lProject, A2lError> {
         // Advance to the first /begin (tolerating leading junk/comments —
         // comments never produce tokens).
         while let Some(tok) = self.peek() {
-            if matches!(tok.kind, TokenKind::Slash(ref w) if w == "begin") {
+            if matches!(tok.kind, TokenKind::Slash(w) if w == "begin") {
                 break;
             }
             self.pos += 1;
@@ -198,7 +219,8 @@ impl<'t> Parser<'t> {
                 line: begin_line,
             });
         }
-        let project = self.expect_ident("PROJECT name")?.to_owned();
+        let project_word = self.expect_ident("PROJECT name")?;
+        let project = self.interner.intern(project_word);
         // Long identifier is optional in practice.
         if let Some(Token {
             kind: TokenKind::Str(_),
@@ -223,11 +245,15 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 continue;
             };
-            if word == "end" {
+            if *word == "end" {
                 self.pos += 1;
                 let (closed, line) = self.end_name()?;
                 if closed == "PROJECT" {
-                    return Ok(A2lProject { project, modules });
+                    return Ok(A2lProject {
+                        project,
+                        modules,
+                        interner: self.interner,
+                    });
                 }
                 return Err(A2lError::BlockMismatch {
                     opened: "PROJECT".to_owned(),
@@ -235,7 +261,7 @@ impl<'t> Parser<'t> {
                     line,
                 });
             }
-            if word != "begin" {
+            if *word != "begin" {
                 self.pos += 1;
                 continue;
             }
@@ -253,7 +279,7 @@ impl<'t> Parser<'t> {
     fn begin_name(&mut self) -> Result<(&'t str, usize), A2lError> {
         let tok = self.bump_or("block keyword after /begin")?;
         match &tok.kind {
-            TokenKind::Ident(name) => Ok((name.as_str(), tok.line)),
+            TokenKind::Ident(name) => Ok((*name, tok.line)),
             _ => Err(A2lError::UnexpectedToken {
                 expected: "block keyword after /begin",
                 got: render(tok),
@@ -264,7 +290,8 @@ impl<'t> Parser<'t> {
 
     /// `/begin MODULE name "desc" … /end MODULE`.
     fn parse_module(&mut self) -> Result<A2lModule, A2lError> {
-        let name = self.expect_ident("MODULE name")?.to_owned();
+        let name_word = self.expect_ident("MODULE name")?;
+        let name = self.interner.intern(name_word);
         if let Some(Token {
             kind: TokenKind::Str(_),
             ..
@@ -288,7 +315,7 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 continue;
             };
-            if word == "end" {
+            if *word == "end" {
                 self.pos += 1;
                 let (closed, line) = self.end_name()?;
                 if closed == "MODULE" {
@@ -300,7 +327,7 @@ impl<'t> Parser<'t> {
                     line,
                 });
             }
-            if word != "begin" {
+            if *word != "begin" {
                 self.pos += 1;
                 continue;
             }
@@ -319,7 +346,8 @@ impl<'t> Parser<'t> {
     /// `/begin CHARACTERISTIC name "desc" TYPE ADDRESS DEPOSIT MAX_DIFF
     /// CONVERSION LOWER UPPER … /end CHARACTERISTIC`.
     fn parse_characteristic(&mut self) -> Result<Characteristic, A2lError> {
-        let name = self.expect_ident("CHARACTERISTIC name")?.to_owned();
+        let name_word = self.expect_ident("CHARACTERISTIC name")?;
+        let name = self.interner.intern(name_word);
         // Description string (quoted per the grammar).
         if let Some(tok) = self.peek() {
             if matches!(tok.kind, TokenKind::Str(_)) {
@@ -327,28 +355,29 @@ impl<'t> Parser<'t> {
             }
         }
         let type_tok_line;
-        let type_text = {
+        let r#type = {
             let tok = self.bump_or("CHARACTERISTIC type")?;
             type_tok_line = tok.line;
-            match &tok.kind {
-                TokenKind::Ident(text) => text.clone(),
-                _ => {
-                    return Err(A2lError::UnexpectedToken {
-                        expected: "CHARACTERISTIC type",
-                        got: render(tok),
-                        line: tok.line,
-                    })
-                }
-            }
+            let TokenKind::Ident(text) = &tok.kind else {
+                return Err(A2lError::UnexpectedToken {
+                    expected: "CHARACTERISTIC type",
+                    got: render(tok),
+                    line: tok.line,
+                });
+            };
+            // The keyword text stays borrowed; only the *error* path
+            // copies it.
+            CharType::from_keyword(text).ok_or(A2lError::InvalidCharType {
+                text: (*text).to_owned(),
+                line: type_tok_line,
+            })?
         };
-        let r#type = CharType::from_keyword(&type_text).ok_or(A2lError::InvalidCharType {
-            text: type_text,
-            line: type_tok_line,
-        })?;
         let address = self.expect_address("CHARACTERISTIC address")?;
-        let deposit = self.expect_ident("RECORD_LAYOUT reference")?.to_owned();
+        let deposit_word = self.expect_ident("RECORD_LAYOUT reference")?;
+        let deposit = self.interner.intern(deposit_word);
         let (max_diff, _) = self.expect_number("MAX_DIFF")?;
-        let conversion = self.expect_ident("COMPU_METHOD reference")?.to_owned();
+        let conversion_word = self.expect_ident("COMPU_METHOD reference")?;
+        let conversion = self.interner.intern(conversion_word);
         let (lower_limit, _) = self.expect_number("LOWER_LIMIT")?;
         let (upper_limit, _) = self.expect_number("UPPER_LIMIT")?;
 
@@ -368,14 +397,16 @@ impl<'t> Parser<'t> {
     /// `/begin MEASUREMENT name "desc" DATATYPE CONVERSION RESOLUTION
     /// ACCURACY LOWER UPPER [ECU_ADDRESS n] … /end MEASUREMENT`.
     fn parse_measurement(&mut self) -> Result<Measurement, A2lError> {
-        let name = self.expect_ident("MEASUREMENT name")?.to_owned();
+        let name_word = self.expect_ident("MEASUREMENT name")?;
+        let name = self.interner.intern(name_word);
         if let Some(tok) = self.peek() {
             if matches!(tok.kind, TokenKind::Str(_)) {
                 self.bump();
             }
         }
         let datatype = self.expect_datatype()?;
-        let conversion = self.expect_ident("COMPU_METHOD reference")?.to_owned();
+        let conversion_word = self.expect_ident("COMPU_METHOD reference")?;
+        let conversion = self.interner.intern(conversion_word);
         // RESOLUTION, ACCURACY, LOWER_LIMIT, UPPER_LIMIT (required by the
         // grammar, unused by the model).
         self.expect_number("RESOLUTION")?;
@@ -393,7 +424,7 @@ impl<'t> Parser<'t> {
                 });
             };
             match &tok.kind {
-                TokenKind::Slash(word) if word == "end" => {
+                TokenKind::Slash(word) if *word == "end" => {
                     self.pos += 1;
                     let (closed, line) = self.end_name()?;
                     if closed == "MEASUREMENT" {
@@ -410,12 +441,12 @@ impl<'t> Parser<'t> {
                         line,
                     });
                 }
-                TokenKind::Slash(word) if word == "begin" => {
+                TokenKind::Slash(word) if *word == "begin" => {
                     self.pos += 1;
                     self.begin_name()?;
                     self.skip_balanced("MEASUREMENT", tok.line, 1)?;
                 }
-                TokenKind::Ident(keyword) if keyword == "ECU_ADDRESS" => {
+                TokenKind::Ident(keyword) if *keyword == "ECU_ADDRESS" => {
                     self.pos += 1;
                     if self
                         .peek()
@@ -432,7 +463,8 @@ impl<'t> Parser<'t> {
     /// `/begin RECORD_LAYOUT name ["desc"] [FNC_VALUES …] … /end
     /// RECORD_LAYOUT`.
     fn parse_record_layout(&mut self) -> Result<RecordLayout, A2lError> {
-        let name = self.expect_ident("RECORD_LAYOUT name")?.to_owned();
+        let name_word = self.expect_ident("RECORD_LAYOUT name")?;
+        let name = self.interner.intern(name_word);
         if let Some(tok) = self.peek() {
             if matches!(tok.kind, TokenKind::Str(_)) {
                 self.bump();
@@ -447,7 +479,7 @@ impl<'t> Parser<'t> {
                 });
             };
             match &tok.kind {
-                TokenKind::Slash(word) if word == "end" => {
+                TokenKind::Slash(word) if *word == "end" => {
                     self.pos += 1;
                     let (closed, line) = self.end_name()?;
                     if closed == "RECORD_LAYOUT" {
@@ -459,33 +491,31 @@ impl<'t> Parser<'t> {
                         line,
                     });
                 }
-                TokenKind::Slash(word) if word == "begin" => {
+                TokenKind::Slash(word) if *word == "begin" => {
                     self.pos += 1;
                     self.begin_name()?;
                     self.skip_balanced("RECORD_LAYOUT", tok.line, 1)?;
                 }
-                TokenKind::Ident(keyword) if keyword == "FNC_VALUES" => {
+                TokenKind::Ident(keyword) if *keyword == "FNC_VALUES" => {
                     self.pos += 1;
                     let (position, _) = self.expect_number("FNC_VALUES POSITION")?;
                     let dt_line;
                     let datatype = {
                         let tok = self.bump_or("FNC_VALUES DATATYPE")?;
                         dt_line = tok.line;
-                        match &tok.kind {
-                            TokenKind::Ident(text) => {
-                                DataType::from_keyword(text).ok_or(A2lError::InvalidDatatype {
-                                    text: text.clone(),
-                                    line: dt_line,
-                                })?
-                            }
-                            _ => {
-                                return Err(A2lError::UnexpectedToken {
-                                    expected: "FNC_VALUES DATATYPE",
-                                    got: render(tok),
-                                    line: tok.line,
-                                })
-                            }
-                        }
+                        let TokenKind::Ident(text) = &tok.kind else {
+                            return Err(A2lError::UnexpectedToken {
+                                expected: "FNC_VALUES DATATYPE",
+                                got: render(tok),
+                                line: tok.line,
+                            });
+                        };
+                        // The keyword text stays borrowed; only the
+                        // *error* path copies it.
+                        DataType::from_keyword(text).ok_or(A2lError::InvalidDatatype {
+                            text: (*text).to_owned(),
+                            line: dt_line,
+                        })?
                     };
                     fnc_values = Some(FncValues {
                         // Clamped to 0..=255 directly above: no
@@ -503,7 +533,8 @@ impl<'t> Parser<'t> {
     /// `/begin COMPU_METHOD name "desc" TYPE "FORMAT" "UNIT" [COEFFS … |
     /// COEFFS_LINEAR a b | COMPU_TAB_REF name] … /end COMPU_METHOD`.
     fn parse_compu_method(&mut self) -> Result<CompuMethod, A2lError> {
-        let name = self.expect_ident("COMPU_METHOD name")?.to_owned();
+        let name_word = self.expect_ident("COMPU_METHOD name")?;
+        let name = self.interner.intern(name_word);
         if let Some(tok) = self.peek() {
             if matches!(tok.kind, TokenKind::Str(_)) {
                 self.bump();
@@ -513,21 +544,19 @@ impl<'t> Parser<'t> {
         let conversion_type = {
             let tok = self.bump_or("COMPU_METHOD conversion type")?;
             ct_line = tok.line;
-            match &tok.kind {
-                TokenKind::Ident(text) => {
-                    ConversionType::from_keyword(text).ok_or(A2lError::InvalidConversionType {
-                        text: text.clone(),
-                        line: ct_line,
-                    })?
-                }
-                _ => {
-                    return Err(A2lError::UnexpectedToken {
-                        expected: "COMPU_METHOD conversion type",
-                        got: render(tok),
-                        line: tok.line,
-                    })
-                }
-            }
+            let TokenKind::Ident(text) = &tok.kind else {
+                return Err(A2lError::UnexpectedToken {
+                    expected: "COMPU_METHOD conversion type",
+                    got: render(tok),
+                    line: tok.line,
+                });
+            };
+            // The keyword text stays borrowed; only the *error* path
+            // copies it.
+            ConversionType::from_keyword(text).ok_or(A2lError::InvalidConversionType {
+                text: (*text).to_owned(),
+                line: ct_line,
+            })?
         };
         // FORMAT ("%.3f") and UNIT ("kg/h") — quoted strings per the
         // grammar; either may be omitted by sloppy generators, in which
@@ -556,7 +585,7 @@ impl<'t> Parser<'t> {
                 });
             };
             match &tok.kind {
-                TokenKind::Slash(word) if word == "end" => {
+                TokenKind::Slash(word) if *word == "end" => {
                     self.pos += 1;
                     let (closed, line) = self.end_name()?;
                     if closed == "COMPU_METHOD" {
@@ -574,12 +603,12 @@ impl<'t> Parser<'t> {
                         line,
                     });
                 }
-                TokenKind::Slash(word) if word == "begin" => {
+                TokenKind::Slash(word) if *word == "begin" => {
                     self.pos += 1;
                     self.begin_name()?;
                     self.skip_balanced("COMPU_METHOD", tok.line, 1)?;
                 }
-                TokenKind::Ident(keyword) if keyword == "COEFFS" => {
+                TokenKind::Ident(keyword) if *keyword == "COEFFS" => {
                     self.pos += 1;
                     let mut c = [0.0f64; 6];
                     for slot in &mut c {
@@ -587,7 +616,7 @@ impl<'t> Parser<'t> {
                     }
                     coeffs = Coeffs::RatFunc(c);
                 }
-                TokenKind::Ident(keyword) if keyword == "COEFFS_LINEAR" => {
+                TokenKind::Ident(keyword) if *keyword == "COEFFS_LINEAR" => {
                     self.pos += 1;
                     let mut c = [0.0f64; 2];
                     for slot in &mut c {
@@ -595,9 +624,10 @@ impl<'t> Parser<'t> {
                     }
                     coeffs = Coeffs::Linear(c);
                 }
-                TokenKind::Ident(keyword) if keyword == "COMPU_TAB_REF" => {
+                TokenKind::Ident(keyword) if *keyword == "COMPU_TAB_REF" => {
                     self.pos += 1;
-                    tab_ref = Some(self.expect_ident("COMPU_TAB_REF name")?.to_owned());
+                    let tab_word = self.expect_ident("COMPU_TAB_REF name")?;
+                    tab_ref = Some(self.interner.intern(tab_word));
                 }
                 _ => self.pos += 1,
             }
@@ -607,19 +637,19 @@ impl<'t> Parser<'t> {
     /// Consume a DATATYPE keyword.
     fn expect_datatype(&mut self) -> Result<DataType, A2lError> {
         let tok = self.bump_or("DATATYPE keyword")?;
-        match &tok.kind {
-            TokenKind::Ident(text) => {
-                DataType::from_keyword(text).ok_or(A2lError::InvalidDatatype {
-                    text: text.clone(),
-                    line: tok.line,
-                })
-            }
-            _ => Err(A2lError::UnexpectedToken {
+        let TokenKind::Ident(text) = &tok.kind else {
+            return Err(A2lError::UnexpectedToken {
                 expected: "DATATYPE keyword",
                 got: render(tok),
                 line: tok.line,
-            }),
-        }
+            });
+        };
+        // The keyword text stays borrowed; only the *error* path copies
+        // it.
+        DataType::from_keyword(text).ok_or(A2lError::InvalidDatatype {
+            text: (*text).to_owned(),
+            line: tok.line,
+        })
     }
 
     /// Skip a known block's optional body up to and including its `/end`.
@@ -632,7 +662,7 @@ impl<'t> Parser<'t> {
                 });
             };
             match &tok.kind {
-                TokenKind::Slash(word) if word == "end" => {
+                TokenKind::Slash(word) if *word == "end" => {
                     self.pos += 1;
                     let (closed, line) = self.end_name()?;
                     if closed == block {
@@ -644,7 +674,7 @@ impl<'t> Parser<'t> {
                         line,
                     });
                 }
-                TokenKind::Slash(word) if word == "begin" => {
+                TokenKind::Slash(word) if *word == "begin" => {
                     self.pos += 1;
                     self.begin_name()?;
                     self.skip_balanced(block, tok.line, 1)?;
@@ -656,9 +686,10 @@ impl<'t> Parser<'t> {
 }
 
 /// Render a token for error messages.
-fn render(token: &Token) -> String {
+fn render(token: &Token<'_>) -> String {
     match &token.kind {
-        TokenKind::Ident(text) | TokenKind::Slash(text) | TokenKind::Str(text) => text.clone(),
+        TokenKind::Ident(text) | TokenKind::Slash(text) => (*text).to_owned(),
+        TokenKind::Str(text) => text.clone(),
         TokenKind::Number(value) => format!("{value}"),
         TokenKind::Punct(c) => c.to_string(),
     }
