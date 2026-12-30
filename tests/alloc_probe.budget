@@ -1,0 +1,5 @@
+# Allocation budget for tests/alloc_probe.rs (alloc-kit Tracking gate).
+# Steady state for the generated 20-module / 4000-measurement corpus:
+# 8208 allocs, 281856 B live (2.1 allocs / 2.0 frees per measurement).
+# Tighten from here, never loosen without a reason in the commit message.
+a2l-parse-corpus-parse max_allocs=12000 max_live_bytes=600000

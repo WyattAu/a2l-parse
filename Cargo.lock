@@ -6,8 +6,10 @@ version = 4
 name = "a2l-parse"
 version = "0.2.0"
 dependencies = [
+ "alloc-kit",
  "criterion",
  "proptest",
+ "rt-alloc-meter",
 ]
 
 [[package]]
@@ -18,6 +20,12 @@ checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "alloc-kit"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3030b90103dc8fab0873a521e55cda5edfd2a6b570b5e2deae846f0abc1cf0a9"
 
 [[package]]
 name = "alloca"
@@ -623,6 +631,22 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "rt-alloc-meter"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42d06c7c4518bb9b2425907dbaab0b125757747c1dc8368c22bc42396a4572cd"
+dependencies = [
+ "alloc-kit",
+ "rt-counters",
+]
+
+[[package]]
+name = "rt-counters"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "957cfc28c416ec032775d022b1b7d2b47e97e4c3f2da5291df5fad4c8dd5d62f"
 
 [[package]]
 name = "rustix"
