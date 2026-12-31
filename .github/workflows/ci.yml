@@ -23,6 +23,7 @@ jobs:
       all-features: true
       miri: true
       embedded: true
+      budgets: true # *.budget syntax gate (27Q4-S3 FF1 graduation)
 
   fuzz-smoke:
     runs-on: ubuntu-latest
